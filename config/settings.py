@@ -137,6 +137,14 @@ if not DEBUG:
 ENGINE_ON_REQUEST = env_bool("ENGINE_ON_REQUEST", False)
 # Secret for /engine/tick/?key=... (an external scheduler calls it to run the analysis on a schedule).
 ENGINE_TICK_KEY = env("ENGINE_TICK_KEY", "")
+# Run the analysis on a timer inside the web process (no visits or external scheduler needed).
+ENGINE_SCHEDULER = env_bool("ENGINE_SCHEDULER", False)
+# Ping this public URL every few minutes so a free host doesn't put the service to sleep.
+# Render sets RENDER_EXTERNAL_URL itself.
+KEEP_AWAKE_URL = env("KEEP_AWAKE_URL", env("RENDER_EXTERNAL_URL", ""))
+KEEP_AWAKE_MINUTES = int(env("KEEP_AWAKE_MINUTES", "10"))
+# Warn (Telegram/email) when the analysis restarts after being stopped this long.
+ENGINE_GAP_ALERT_MINUTES = int(env("ENGINE_GAP_ALERT_MINUTES", "45"))
 
 TESTING = len(os.sys.argv) > 1 and os.sys.argv[1] == "test"
 if TESTING:

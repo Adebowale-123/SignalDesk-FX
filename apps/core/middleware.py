@@ -2,7 +2,7 @@ from django.conf import settings
 from django.shortcuts import redirect
 from django.urls import reverse
 
-OPEN_PATHS = ("/login/", "/admin/", "/static/", "/healthz/", "/engine/tick/", "/api/bridge/")
+OPEN_PATHS = ("/login/", "/admin/", "/static/", "/healthz/", "/engine/tick/", "/engine/status/", "/api/bridge/")
 
 
 class LoginRequiredMiddleware:
@@ -37,8 +37,8 @@ class EngineOnRequestMiddleware:
 
 def start_engine():
     """Run one analysis cycle in the background (skipped if one is already running)."""
-    from apps.signals.services import run_cycle
+    from apps.signals.services import run_recorded_cycle
 
     from . import background
 
-    return background.start("engine", run_cycle)
+    return background.start("engine", run_recorded_cycle)

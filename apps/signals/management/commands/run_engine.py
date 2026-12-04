@@ -3,7 +3,7 @@ import time
 from django.core.management.base import BaseCommand
 
 from apps.core.models import SiteSettings
-from apps.signals.services import run_cycle
+from apps.signals.services import run_recorded_cycle
 
 
 class Command(BaseCommand):
@@ -15,7 +15,7 @@ class Command(BaseCommand):
     def handle(self, *args, once=False, **options):
         while True:
             started = time.monotonic()
-            summary = run_cycle()
+            summary = run_recorded_cycle()
             self.stdout.write(f"{time.strftime('%H:%M:%S')} {summary}")
             if once:
                 return

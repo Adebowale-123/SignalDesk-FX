@@ -32,6 +32,9 @@ class SiteSettings(models.Model):
     max_discovered_active = models.PositiveSmallIntegerField(
         default=3, help_text="At most this many discovered strategies switched on at once.")
     last_discovered_at = models.DateTimeField(null=True, blank=True, editable=False)
+    last_cycle_at = models.DateTimeField(null=True, blank=True, editable=False,
+                                         help_text="When the last analysis cycle finished.")
+    last_cycle_summary = models.JSONField(default=dict, blank=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

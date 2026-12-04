@@ -19,7 +19,7 @@ from .discovery import FAMILIES, combinations_per_family, discover, setup_label
 from .engine import SESSION_NAMES, SESSIONS_UTC, active_sessions, market_open
 from .forms import ProfileForm, SiteSettingsForm
 from .models import BacktestRun, DiscoveryRun, PairState, Signal, StrategyProfile, TuningRun
-from .services import backtest, load_features, run_cycle
+from .services import backtest, load_features, run_recorded_cycle
 from .tuning import tune_profile
 
 
@@ -58,16 +58,20 @@ def board(request):
     rows.sort(key=lambda r: order[r["kind"]])
     news = _upcoming_news(profile, [r["instrument"] for r in rows])
     trader = None
+    engine_stale = None
     if request.user.is_staff:
         from apps.trading.models import AutoTrader
 
         trader = AutoTrader.load()
+        last_cycle = SiteSettings.load().last_cycle_at
+        if last_cycle is None or datetime.now(timezone.utc) - last_cycle > timedelta(minutes=20):
+            engine_stale = last_cycle or "never"
     return render(request, "signals/board.html", {
         "profile": profile, "profiles": profiles, "rows": rows, "last_run": last_run,
         "sessions": sessions, "market_open": is_open, "site": SiteSettings.load(),
         "calibrated": bool(profile and profile.backtests.exists()),
         "tuning": profile.latest_tuning if profile else None, "news": news,
-        "next_news": news[0] if news else None, "trader": trader,
+        "next_news": news[0] if news else None, "trader": trader, "engine_stale": engine_stale,
         "n_trade": sum(r["kind"] == "trade" for r in rows), "n_inplay": sum(r["kind"] == "inplay" for r in rows),
     })
 
@@ -231,7 +235,7 @@ def run_now(request):
     if background.is_running("engine"):
         messages.info(request, "An analysis is already running. Refresh in a moment.")
         return redirect(request.POST.get("next") or "signals:board")
-    summary = run_cycle()
+    summary = run_recorded_cycle()
     if summary.get("error"):
         messages.error(request, f"Analysis could not run: {summary['error']}")
     else:

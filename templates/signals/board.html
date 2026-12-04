@@ -36,6 +36,7 @@
 <div class="tabs" style="margin-bottom:16px">{% for p in profiles %}<a href="?profile={{ p.pk }}" class="{% if p == profile %}active{% endif %}">{{ p.name }}</a>{% endfor %}</div>
 {% endif %}
 
+{% if engine_stale %}<div class="notice" style="margin-bottom:14px"><div><b>The analysis isn't running on schedule.</b> {% if engine_stale == "never" %}No scheduled cycle has finished yet{% else %}Last finished {{ engine_stale|timesince }} ago{% endif %}, so no new signals are found or traded. Check the server logs, and that ENGINE_SCHEDULER is on.</div></div>{% endif %}
 {% if profile and not calibrated %}<div class="notice" style="margin-bottom:14px"><div>Confidence isn't calibrated yet for this strategy. {% if user.is_staff %}<a href="{% url 'signals:backtests' %}?profile={{ profile.pk }}">Run a backtest</a>{% else %}Ask an admin to run a backtest{% endif %} so confidence reflects real past results.</div></div>{% endif %}
 {% if tuning and not tuning.has_edge and tuning.outcome != "failed" %}<div class="notice" style="margin-bottom:14px"><div><b>No proven edge right now.</b> The latest self-test ({{ tuning.started_at|date:"j M" }}) found no settings that were profitable on recent unseen data, so treat TRADE NOW signals with caution. <a href="{% url 'signals:backtests' %}?profile={{ profile.pk }}">Details</a></div></div>{% endif %}
 

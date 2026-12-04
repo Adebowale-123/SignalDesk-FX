@@ -21,8 +21,11 @@ services:
         value: "false"
       - key: TIME_ZONE
         value: Africa/Lagos
-      # No always-on worker on the free plan: run the analysis when someone opens the portal,
-      # and from an external scheduler calling /engine/tick/?key=ENGINE_TICK_KEY every 5 minutes.
+      # No always-on worker on the free plan, so the web process runs the analysis itself on a timer
+      # and pings its own public URL (RENDER_EXTERNAL_URL, set by Render) so the service never sleeps.
+      # Page visits and /engine/tick/?key=ENGINE_TICK_KEY still trigger a cycle too.
+      - key: ENGINE_SCHEDULER
+        value: "true"
       - key: ENGINE_ON_REQUEST
         value: "true"
       - key: ENGINE_TICK_KEY

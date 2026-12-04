@@ -178,6 +178,31 @@ def run_cycle():
     return dict(summary)
 
 
+def run_recorded_cycle():
+    """Run one cycle and remember when it finished, warning if the analysis had stopped for a while."""
+    site = SiteSettings.load()
+    previous = site.last_cycle_at
+    try:
+        summary = run_cycle()
+    except Exception as exc:
+        log.exception("Analysis cycle failed")
+        summary = {"error": f"{exc.__class__.__name__}: {exc}"[:255]}
+    now = dj_tz.now()
+    SiteSettings.objects.filter(pk=site.pk).update(last_cycle_at=now, last_cycle_summary=summary)
+    gap = settings.ENGINE_GAP_ALERT_MINUTES
+    if gap and previous and now - previous >= timedelta(minutes=gap):
+        from apps.alerts.services import notify
+
+        hours = (now - previous).total_seconds() / 3600
+        try:
+            notify("SignalDesk analysis restarted", [
+                f"The analysis had stopped for {hours:.1f} hours (last run {previous:%a %d %b %H:%M} UTC).",
+                "No signals were produced or traded in that time. It is running again now."])
+        except Exception:
+            log.exception("Could not send the restart warning")
+    return summary
+
+
 # A job that started this long ago without finishing was cut off (e.g. the server restarted): run it again.
 RETRY_AFTER = timedelta(hours=3)
 

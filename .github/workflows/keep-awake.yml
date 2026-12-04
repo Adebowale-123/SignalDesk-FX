@@ -1,0 +1,24 @@
+# Backup wake-up for the free Render service. The app keeps itself awake and runs its own analysis
+# (ENGINE_SCHEDULER), but if Render ever puts it to sleep, this brings it back within ~10 minutes.
+# GitHub runs schedules on a best-effort basis and pauses them after 60 days without repo activity.
+name: Keep SignalDesk awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake the service
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 90 https://signaldesk-fx.onrender.com/healthz/) || true
+            echo "attempt $i: $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          exit 1
