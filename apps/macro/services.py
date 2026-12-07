@@ -228,7 +228,9 @@ def currency_sent(c, drv, cot_net):
 
 class MacroData:
     _cache = (0.0, None)
-    TTL = 600
+    # refresh_macro() clears this cache whenever new data is stored, so a long TTL is safe and keeps
+    # the engine from re-reading 10 years of daily bars from the database every few minutes.
+    TTL = 6 * 3600
 
     def __init__(self, drivers, cot):
         self.drivers, self.cot = drivers, cot

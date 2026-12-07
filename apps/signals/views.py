@@ -11,6 +11,7 @@ from apps.alerts.services import send_test
 from apps.core import background
 from apps.core.models import SiteSettings
 from apps.macro.services import MacroData
+from apps.market.data import clear_candle_cache
 from apps.market.models import Candle, Instrument
 from apps.market.providers import ProviderError, get_provider
 from apps.news.services import NewsCalendar, currencies_for
@@ -256,6 +257,7 @@ def settings_page(request):
         site = form.save()
         if site.data_provider != old_provider:
             Candle.objects.all().delete()  # prices from different sources must not mix
+            clear_candle_cache()
             StrategyProfile.objects.update(last_tuned_at=None)  # re-tune and recalibrate on the new prices
             messages.info(request, "Data source changed: stored prices were cleared and will be downloaded again. "
                                    "Each strategy re-tests itself on the new prices automatically.")

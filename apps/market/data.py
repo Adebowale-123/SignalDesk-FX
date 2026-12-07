@@ -1,5 +1,6 @@
 """Store candles and load them as pandas DataFrames for analysis."""
 
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -41,7 +42,67 @@ def update_candles(instrument, timeframe, provider, *, history=False, force=Fals
                    .values_list("time", flat=True))
     new = [Candle(instrument=instrument, timeframe=tf, **c) for c in candles if c["time"] not in existing]
     Candle.objects.bulk_create(new, ignore_conflicts=True, batch_size=1000)
+    if new:
+        _forget_if_older(instrument.pk, tf, min(c.time for c in new))
     return len(new)
+
+
+# ---------------------------------------------------------------------------
+# In-memory candle cache
+#
+# The analysis runs every few minutes and needs the latest few thousand candles per pair and timeframe.
+# Reading them all from the database each time sent ~50 GB a month over the network (free database
+# plans allow ~5 GB). Instead, keep them in memory and read only candles newer than the last one held.
+# Candles are closed and never change, so appending is enough; anything that inserts older candles or
+# deletes candles clears the cache.
+# ---------------------------------------------------------------------------
+
+CACHE_MAX_ROWS = 10000  # bigger requests (backtests, discovery) read the database directly
+_cache = {}  # (instrument_id, timeframe) -> {"df": DataFrame, "complete": no older candles exist}
+_cache_lock = threading.Lock()
+
+
+def clear_candle_cache():
+    with _cache_lock:
+        _cache.clear()
+
+
+def _forget_if_older(instrument_id, timeframe, oldest_new):
+    with _cache_lock:
+        entry = _cache.get((instrument_id, timeframe))
+        if entry is not None and len(entry["df"]) and oldest_new <= entry["df"].index[-1]:
+            del _cache[(instrument_id, timeframe)]
+
+
+def _query(instrument, timeframe, n, after=None):
+    qs = Candle.objects.filter(instrument=instrument, timeframe=timeframe)
+    if after is not None:
+        qs = qs.filter(time__gt=after)
+    rows = list(qs.order_by("-time").values_list("time", "open", "high", "low", "close", "volume")[:n])
+    return _frame(list(reversed(rows))), len(rows)
+
+
+def _source_rows(instrument, timeframe, n):
+    """The latest n stored candles, served from memory when possible."""
+    if n > CACHE_MAX_ROWS:
+        return _query(instrument, timeframe, n)[0]
+    key = (instrument.pk, timeframe)
+    with _cache_lock:
+        entry = _cache.get(key)
+    if entry is not None and len(entry["df"]):
+        newer, count = _query(instrument, timeframe, CACHE_MAX_ROWS, after=entry["df"].index[-1].to_pydatetime())
+        if count >= CACHE_MAX_ROWS:  # fell far behind: start again
+            entry = None
+        elif count:
+            df = pd.concat([entry["df"], newer])
+            df = df[~df.index.duplicated(keep="last")].iloc[-CACHE_MAX_ROWS:]
+            entry = {"df": df, "complete": entry["complete"] and len(df) < CACHE_MAX_ROWS}
+    if entry is None or not len(entry["df"]) or (len(entry["df"]) < n and not entry["complete"]):
+        df, count = _query(instrument, timeframe, n)
+        entry = {"df": df, "complete": count < n}
+    with _cache_lock:
+        _cache[key] = entry
+    return entry["df"].iloc[-n:]
 
 
 def _frame(rows):
@@ -56,9 +117,7 @@ def load_frame(instrument, timeframe, provider, *, limit=3000):
     """Closed candles for `timeframe`, resampled from a smaller timeframe when needed."""
     tf = source_timeframe(provider, timeframe)
     factor = TIMEFRAMES[timeframe] // TIMEFRAMES[tf]
-    rows = list(Candle.objects.filter(instrument=instrument, timeframe=tf).order_by("-time")
-                .values_list("time", "open", "high", "low", "close", "volume")[: limit * factor])
-    df = _frame(list(reversed(rows)))
+    df = _source_rows(instrument, tf, limit * factor)
     if df.empty or tf == timeframe:
         return df
     rule = f"{TIMEFRAMES[timeframe]}min"
