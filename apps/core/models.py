@@ -35,6 +35,12 @@ class SiteSettings(models.Model):
     last_cycle_at = models.DateTimeField(null=True, blank=True, editable=False,
                                          help_text="When the last analysis cycle finished.")
     last_cycle_summary = models.JSONField(default=dict, blank=True, editable=False)
+    # Database usage against free-plan limits (see apps.core.usage).
+    db_usage_month = models.CharField(max_length=7, blank=True, editable=False)
+    db_read_bytes = models.BigIntegerField(default=0, editable=False, help_text="Estimated bytes read this month.")
+    db_size_bytes = models.BigIntegerField(null=True, blank=True, editable=False)
+    db_usage_warned = models.JSONField(default=list, blank=True, editable=False)
+    candles_pruned_at = models.DateTimeField(null=True, blank=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

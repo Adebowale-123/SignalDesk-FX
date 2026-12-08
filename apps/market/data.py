@@ -105,6 +105,23 @@ def _source_rows(instrument, timeframe, n):
     return entry["df"].iloc[-n:]
 
 
+def prune_candles(keep):
+    """Delete all but the newest `keep` candles of each pair and timeframe. Returns how many were deleted."""
+    from django.db.models import Count
+
+    deleted = 0
+    groups = (Candle.objects.values("instrument_id", "timeframe").annotate(n=Count("id")).filter(n__gt=keep)
+              .values_list("instrument_id", "timeframe"))
+    for instrument_id, timeframe in list(groups):
+        qs = Candle.objects.filter(instrument_id=instrument_id, timeframe=timeframe)
+        cutoff = qs.order_by("-time").values_list("time", flat=True)[keep:keep + 1].first()
+        if cutoff is not None:
+            deleted += qs.filter(time__lte=cutoff).delete()[0]
+    if deleted:
+        clear_candle_cache()
+    return deleted
+
+
 def _frame(rows):
     df = pd.DataFrame.from_records(rows, columns=["time", "open", "high", "low", "close", "volume"])
     if df.empty:

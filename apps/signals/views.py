@@ -60,11 +60,17 @@ def board(request):
     news = _upcoming_news(profile, [r["instrument"] for r in rows])
     trader = None
     engine_stale = None
+    db_usage = None
     if request.user.is_staff:
         from apps.trading.models import AutoTrader
 
         trader = AutoTrader.load()
-        last_cycle = SiteSettings.load().last_cycle_at
+        from apps.core import usage
+
+        site_now = SiteSettings.load()
+        last_cycle = site_now.last_cycle_at
+        if usage.worst_pct(site_now) >= 60:
+            db_usage = usage.report(site_now)
         if last_cycle is None or datetime.now(timezone.utc) - last_cycle > timedelta(minutes=20):
             engine_stale = last_cycle or "never"
     return render(request, "signals/board.html", {
@@ -72,7 +78,7 @@ def board(request):
         "sessions": sessions, "market_open": is_open, "site": SiteSettings.load(),
         "calibrated": bool(profile and profile.backtests.exists()),
         "tuning": profile.latest_tuning if profile else None, "news": news,
-        "next_news": news[0] if news else None, "trader": trader, "engine_stale": engine_stale,
+        "next_news": news[0] if news else None, "trader": trader, "engine_stale": engine_stale, "db_usage": db_usage,
         "n_trade": sum(r["kind"] == "trade" for r in rows), "n_inplay": sum(r["kind"] == "inplay" for r in rows),
     })
 

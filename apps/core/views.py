@@ -62,8 +62,11 @@ def engine_status(request):
     def when(dt):
         return dt.isoformat() if dt else None
 
+    from . import usage
+
     return JsonResponse({
         "now": now.isoformat(),
+        "database": usage.report(site),
         "engine": {
             "scheduler_on": settings.ENGINE_SCHEDULER,
             "keep_awake_url_set": bool(settings.KEEP_AWAKE_URL),

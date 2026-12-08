@@ -189,6 +189,7 @@ def run_recorded_cycle():
         summary = {"error": f"{exc.__class__.__name__}: {exc}"[:255]}
     now = dj_tz.now()
     SiteSettings.objects.filter(pk=site.pk).update(last_cycle_at=now, last_cycle_summary=summary)
+    _database_housekeeping(site, now)
     gap = settings.ENGINE_GAP_ALERT_MINUTES
     if gap and previous and now - previous >= timedelta(minutes=gap):
         from apps.alerts.services import notify
@@ -201,6 +202,22 @@ def run_recorded_cycle():
         except Exception:
             log.exception("Could not send the restart warning")
     return summary
+
+
+def _database_housekeeping(site, now):
+    """Keep the database inside free-plan limits: prune old candles daily, track usage, warn early."""
+    from apps.core import usage
+    from apps.market.data import prune_candles
+
+    try:
+        if site.candles_pruned_at is None or now - site.candles_pruned_at >= timedelta(days=1):
+            deleted = prune_candles(settings.CANDLES_KEEP)
+            SiteSettings.objects.filter(pk=site.pk).update(candles_pruned_at=now)
+            if deleted:
+                log.info("Pruned %s old candles", deleted)
+        usage.record_and_check(now)
+    except Exception:
+        log.exception("Database housekeeping failed")
 
 
 # A job that started this long ago without finishing was cut off (e.g. the server restarted): run it again.

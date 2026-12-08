@@ -145,6 +145,12 @@ KEEP_AWAKE_URL = env("KEEP_AWAKE_URL", env("RENDER_EXTERNAL_URL", ""))
 KEEP_AWAKE_MINUTES = int(env("KEEP_AWAKE_MINUTES", "10"))
 # Warn (Telegram/email) when the analysis restarts after being stopped this long.
 ENGINE_GAP_ALERT_MINUTES = int(env("ENGINE_GAP_ALERT_MINUTES", "45"))
+# Free database plan limits, for usage warnings (Supabase free: 5 GB egress a month, 500 MB storage).
+DB_TRANSFER_LIMIT_GB = float(env("DB_TRANSFER_LIMIT_GB", "5"))
+DB_SIZE_LIMIT_MB = float(env("DB_SIZE_LIMIT_MB", "500"))
+# Candles kept per pair and timeframe; older ones are deleted daily so storage stops growing.
+# Backtests read at most 20,000 per pair and timeframe.
+CANDLES_KEEP = int(env("CANDLES_KEEP", "25000"))
 
 TESTING = len(os.sys.argv) > 1 and os.sys.argv[1] == "test"
 if TESTING:
