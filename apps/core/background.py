@@ -13,8 +13,18 @@ _running = set()
 _lock = threading.Lock()
 
 
+# Memory- and CPU-heavy jobs. On a small server (Render free: 512 MB) two at once can run it out of memory
+# and crash it, so automatic scheduling starts at most one at a time.
+HEAVY_PREFIXES = ("tune:", "backtest:", "discover")
+
+
 def is_running(key):
     return key in _running
+
+
+def heavy_running():
+    """True while any heavy job (tuning, backtest, strategy discovery) runs in this process."""
+    return any(key.startswith(HEAVY_PREFIXES) for key in list(_running))
 
 
 def start(key, fn, *args, **kwargs):

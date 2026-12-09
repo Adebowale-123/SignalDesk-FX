@@ -234,7 +234,7 @@ def schedule_discovery(site):
         return
     from .models import DiscoveryRun
 
-    if background.is_running("discover"):
+    if background.heavy_running():  # one heavy job at a time; it runs on a later cycle
         return
     now = dj_tz.now()
     last = DiscoveryRun.objects.first()
@@ -290,13 +290,14 @@ def schedule_self_tuning():
     now = dj_tz.now()
     for profile in StrategyProfile.objects.filter(is_active=True, auto_tune=True):
         last = profile.last_tuned_at
-        if background.is_running(f"tune:{profile.pk}") or background.is_running(f"backtest:{profile.pk}"):
-            continue
+        if background.heavy_running():  # one heavy job at a time; the rest run on later cycles
+            return
         due = last is None or now - last >= timedelta(days=profile.tune_every_days)
         interrupted = (last is not None and now - last >= RETRY_AFTER
                        and not profile.tunings.filter(started_at__gte=last).exists())
         if due or interrupted:
             background.start(f"tune:{profile.pk}", tune_profile, profile.pk)
+            return
 
 
 # ---------------------------------------------------------------------------

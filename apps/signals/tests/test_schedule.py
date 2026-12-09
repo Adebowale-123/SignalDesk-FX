@@ -40,3 +40,25 @@ class ScheduleTests(TestCase):
         self.assertEqual(self.started(schedule_discovery, site), ["discover"])
         site.auto_discover = False
         self.assertEqual(self.started(schedule_discovery, site), [])
+
+
+class OneHeavyJobAtATimeTests(TestCase):
+    def setUp(self):
+        StrategyProfile.objects.create(name="A", auto_tune=True)
+        StrategyProfile.objects.create(name="B", auto_tune=True)
+
+    def started(self, fn, *args, running=()):
+        with mock.patch("apps.core.background.start") as start, \
+                mock.patch("apps.core.background._running", set(running)):
+            fn(*args)
+        return [c.args[0] for c in start.call_args_list]
+
+    def test_tunes_one_strategy_per_cycle(self):
+        self.assertEqual(len(self.started(schedule_self_tuning)), 1)
+
+    def test_nothing_heavy_starts_while_another_heavy_job_runs(self):
+        site = SiteSettings.load()
+        self.assertEqual(self.started(schedule_self_tuning, running={"discover"}), [])
+        self.assertEqual(self.started(schedule_discovery, site, running={"tune:1"}), [])
+        self.assertEqual(self.started(schedule_discovery, site, running={"backtest:1"}), [])
+        self.assertEqual(self.started(schedule_discovery, site, running={"engine"}), ["discover"])
