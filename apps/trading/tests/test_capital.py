@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from apps.market.models import Candle, Instrument
 from apps.signals.models import Signal, StrategyProfile
+from apps.trading.tests.calendar import cover_all_dates
 from apps.trading import capital_trader
 from apps.trading.capital import BrokerError, CapitalBroker, epic_for
 from apps.trading.capital_trader import size_for
@@ -24,6 +25,12 @@ class FakeCapital:
         self.nav, self.bid, self.offer = nav, bid, offer
         self.open, self.orders, self.closed, self.reasons = [], [], [], {}
         self.reject = None
+        self.history = None  # Capital.com's price when the signal formed (None: no history available)
+
+    def price_at(self, epic, when):
+        if isinstance(self.history, Exception):
+            raise self.history
+        return self.history
 
     def summary(self):
         return {"currency": "USD", "balance": self.nav, "nav": self.nav, "account_id": "1", "account_type": "CFD"}
@@ -61,6 +68,7 @@ class FakeCapital:
 
 class CapitalTestCase(TestCase):
     def setUp(self):
+        cover_all_dates()
         self.trader = AutoTrader.load()
         self.trader.broker_type = AutoTrader.Broker.CAPITAL
         self.trader.capital_api_key, self.trader.capital_identifier = "key", "me@example.com"
@@ -180,7 +188,7 @@ class CapitalCycleTests(CapitalTestCase):
 
     def test_too_late_and_rejections(self):
         Candle.objects.create(instrument=self.eur, timeframe="15m", time=NOW, open=1.1, high=1.102, low=1.1,
-                              close=1.10100, volume=0)
+                              close=1.10100, volume=0)  # no Capital.com history: the analysis feed is used
         late = self.signal()
         trade_cycle(now=NOW)
         self.assertIn("too late", BrokerTrade.objects.get(signal=late).message)
@@ -348,3 +356,95 @@ class CapitalParsingTests(TestCase):
         self.assertEqual((s["currency"], s["balance"], s["nav"]), ("USD", 10000.0, 9974.5))
         self.assertEqual(epic_for(Instrument(symbol="XAU/USD")), "GOLD")
         self.assertEqual(epic_for(Instrument(symbol="GBP/USD")), "GBPUSD")
+
+
+class CapitalPriceCheckTests(CapitalTestCase):
+    """Entry checks use Capital.com's own prices, not the analysis feed (which can lag)."""
+
+    def status(self, sig):
+        return BrokerTrade.objects.get(signal=sig)
+
+    def test_trades_when_feeds_agree_and_price_has_not_moved(self):
+        self.broker.history = 1.10003
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        self.assertEqual(self.status(sig).status, "open")
+
+    def test_skips_signal_built_on_out_of_date_prices(self):
+        # Dec 2026: the feed said 0.66002 while Capital.com was ~28 pips lower; the trade then hit its stop.
+        self.broker.history = 1.09700  # Capital.com when the signal formed: 30 pips from the entry (stop is 20)
+        self.broker.bid, self.broker.offer = 1.09700, 1.09710
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        bt = self.status(sig)
+        self.assertEqual(bt.status, "skipped")
+        self.assertIn("out of date", bt.message)
+        self.assertEqual(self.broker.orders, [])
+
+    def test_skips_when_capital_price_moved_since_the_signal(self):
+        self.broker.history = 1.10000
+        self.broker.bid, self.broker.offer = 1.10080, 1.10090
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        self.assertIn("moved", self.status(sig).message)
+
+    def test_gold_futures_offset_is_not_treated_as_bad_data(self):
+        gold = Instrument.objects.create(symbol="XAU/USD", kind="metal", pip_size=0.1, decimals=2)
+        self.broker.nav = 100000.0  # big enough for the fake broker's minimum size of 100
+        self.broker.bid, self.broker.offer = 4012.0, 4012.4
+        self.broker.history = 4012.0  # spot; the futures-based entry below is $25 higher
+        with mock.patch.object(capital_trader, "epic_for", return_value="GOLD"):
+            sig = self.signal(instrument=gold, entry=4037.0, sl=4032.0, tp=4052.0)
+            trade_cycle(now=NOW)
+        self.assertEqual(self.status(sig).status, "open", self.status(sig).message)
+
+    def test_history_failure_falls_back_to_the_analysis_feed(self):
+        self.broker.history = BrokerError("Capital.com 500: error")
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        self.assertEqual(self.status(sig).status, "open")
+
+
+class PriceAtTests(TestCase):
+    def test_uses_the_last_minute_that_ended_by_the_signal_time(self):
+        broker = CapitalBroker("k", "i", "p")
+        when = datetime(2026, 12, 9, 19, 0, tzinfo=UTC)
+        bars = {"prices": [
+            {"snapshotTimeUTC": "2026-12-09T18:58:00", "closePrice": {"bid": 0.6570, "ask": 0.6572}},
+            {"snapshotTimeUTC": "2026-12-09T18:59:00", "closePrice": {"bid": 0.6571, "ask": 0.6573}},
+            {"snapshotTimeUTC": "2026-12-09T19:00:00", "closePrice": {"bid": 0.6600, "ask": 0.6602}},
+        ]}
+        with mock.patch.object(broker, "_request", return_value=bars) as request:
+            self.assertAlmostEqual(broker.price_at("AUDUSD", when), 0.6572)
+        self.assertEqual(request.call_args.kwargs["params"]["to"], "2026-12-09T19:00:00")
+        with mock.patch.object(broker, "_request", return_value={"prices": []}):
+            self.assertIsNone(broker.price_at("AUDUSD", when))
+
+
+class NoCalendarTests(CapitalTestCase):
+    def test_no_trades_without_a_calendar_for_now(self):
+        from apps.news.models import EconomicEvent
+
+        EconomicEvent.objects.all().delete()  # e.g. a fresh database before the first download
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        bt = BrokerTrade.objects.get(signal=sig)
+        self.assertEqual(bt.status, "skipped")
+        self.assertIn("calendar", bt.message)
+        self.assertEqual(self.broker.orders, [])
+
+    def test_stale_calendar_that_ended_before_now_blocks_too(self):
+        from apps.news.models import EconomicEvent
+
+        EconomicEvent.objects.filter(time__year=2100).delete()  # calendar ends in 2000
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        self.assertIn("calendar", BrokerTrade.objects.get(signal=sig).message)
+
+    def test_high_impact_news_still_blocks(self):
+        from apps.news.models import EconomicEvent
+
+        EconomicEvent.objects.create(title="Federal Funds Rate", currency="USD", impact="high", time=NOW)
+        sig = self.signal()
+        trade_cycle(now=NOW)
+        self.assertIn("Federal Funds Rate", BrokerTrade.objects.get(signal=sig).message)

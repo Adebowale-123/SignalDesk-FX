@@ -187,6 +187,27 @@ def _blocking_news(signal, now):
                                         p.news_minutes_after, p.news_include_medium)
 
 
+NO_CALENDAR = ("The economic calendar isn't available for this time, so upcoming news can't be checked: "
+               "not trading blind.")
+
+
+def news_block_reason(signal, now):
+    """Why news stops this trade, or None. With no calendar for now, it doesn't trade: in Dec 2026 a trade opened
+    into a Fed rate decision because the calendar hadn't downloaded yet."""
+    from apps.news.services import NewsCalendar
+
+    p = signal.profile
+    if not p.news_filter:
+        return None
+    calendar = NewsCalendar.load()
+    if not (calendar.covers(now) and calendar.covers(now + timedelta(minutes=p.news_minutes_before))):
+        return NO_CALENDAR
+    event = _blocking_news(signal, now)
+    if event:
+        return f"News: {event['currency']} {event['title']} at {event['time']:%H:%M} UTC."
+    return None
+
+
 def open_trade(signal, trader, broker, account, open_instruments, now):
     """Run every check, then place the order. Always leaves a BrokerTrade record."""
     i = signal.instrument
@@ -202,10 +223,9 @@ def open_trade(signal, trader, broker, account, open_instruments, now):
         return _record(signal, BrokerTrade.Status.SKIPPED,
                        f"Already {account['open_trades']} open trades (your maximum is {trader.max_open_trades}).",
                        environment=env)
-    event = _blocking_news(signal, now)
-    if event:
-        return _record(signal, BrokerTrade.Status.SKIPPED,
-                       f"News: {event['currency']} {event['title']} at {event['time']:%H:%M} UTC.", environment=env)
+    news = news_block_reason(signal, now)
+    if news:
+        return _record(signal, BrokerTrade.Status.SKIPPED, news, environment=env)
 
     # Reserve the signal first, so a second process can never place it twice.
     try:

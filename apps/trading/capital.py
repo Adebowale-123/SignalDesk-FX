@@ -118,6 +118,24 @@ class CapitalBroker:
                 "lot_size": float(instrument.get("lotSize") or snap.get("lotSize") or 1),
                 "min_size": min_size or 1.0, "size_step": size_step or min_size or 1.0, "min_stop": min_stop}
 
+    def price_at(self, epic, when):
+        """Capital.com's own mid price at `when` (close of the minute ending then), or None if it has none."""
+        from datetime import timedelta
+
+        fmt = "%Y-%m-%dT%H:%M:%S"
+        params = {"resolution": "MINUTE", "max": 30, "from": (when - timedelta(minutes=15)).strftime(fmt),
+                  "to": when.strftime(fmt)}
+        bars = self._request("GET", f"/api/v1/prices/{epic}", params=params).get("prices") or []
+        cutoff = when.strftime(fmt)
+        bars = [b for b in bars if (b.get("snapshotTimeUTC") or "")[:19] < cutoff]  # minutes that ended by `when`
+        if not bars:
+            return None
+        close = bars[-1].get("closePrice") or {}
+        bid, ask = close.get("bid"), close.get("ask")
+        if bid is None or ask is None:
+            return None
+        return (float(bid) + float(ask)) / 2
+
     # -- Orders and positions ---------------------------------------------------------
 
     def open_position(self, epic, direction, size, stop_level, profit_level):

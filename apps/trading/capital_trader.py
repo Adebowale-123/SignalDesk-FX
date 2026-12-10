@@ -17,7 +17,7 @@ from apps.market.data import latest_price
 
 from .capital import BrokerError, CapitalBroker, epic_for
 from .models import BrokerTrade
-from .services import _blocking_news, _notify, apply_account, fresh_signals, stale_signals, trade_window
+from .services import _notify, news_block_reason, apply_account, fresh_signals, stale_signals, trade_window
 
 log = logging.getLogger("apps.trading")
 
@@ -167,6 +167,46 @@ def _notify_skip(signal, message):
         f"Signal levels: entry {i.fmt(signal.entry)} · SL {i.fmt(signal.stop_loss)} · TP {i.fmt(signal.take_profit)}"])
 
 
+# The analysis price feed (Yahoo) can lag or skip minutes. When it disagrees with Capital.com by more than this
+# share of the stop distance at the moment the signal formed, the signal was based on out-of-date prices.
+FEED_TOLERANCE_R = 0.5
+
+
+def _pips(i, distance):
+    return f"{distance / float(i.pip_size):.1f} pips"
+
+
+def _check_price(signal, trader, broker, epic, market, risk_dist):
+    """Raise _Skip when the trade can't be entered near the signal's price, judged on Capital.com's own prices.
+
+    1. Too late: Capital.com's price moved more than max_slippage_r x the stop distance since the signal formed.
+    2. Bad data (currencies): the analysis feed was far from Capital.com when the signal formed. Gold is exempt:
+       the free feed uses gold futures, which trade a few dollars away from spot gold, so only (1) applies.
+    """
+    i = signal.instrument
+    now_mid = (market["bid"] + market["offer"]) / 2
+    limit = float(trader.max_slippage_r) * risk_dist
+    try:
+        at_signal = broker.price_at(epic, signal.candle_time)
+    except BrokerError as exc:
+        log.warning("No Capital.com price history for %s: %s", epic, exc)
+        at_signal = None
+    metal = i.kind == "metal"
+    if at_signal is None:  # no history: fall back to the analysis feed's latest price, as before
+        latest = latest_price(i)
+        if latest is not None and abs(latest - signal.entry) > limit:
+            raise _Skip(f"Price is {_pips(i, abs(latest - signal.entry))} away from the signal's entry: "
+                        f"too late to enter.")
+        return
+    if not metal and abs(at_signal - signal.entry) > FEED_TOLERANCE_R * risk_dist:
+        raise _Skip(f"The analysis prices were out of date: when the signal formed Capital.com was at "
+                    f"{i.fmt(at_signal)}, {_pips(i, abs(at_signal - signal.entry))} from the signal's entry "
+                    f"{i.fmt(signal.entry)}.")
+    if abs(now_mid - at_signal) > limit:
+        raise _Skip(f"Capital.com's price has moved {_pips(i, abs(now_mid - at_signal))} since the signal "
+                    f"formed: too late to enter.")
+
+
 def open_position(signal, trader, broker, account, busy, now):
     i, env = signal.instrument, _env(broker)
     epic = epic_for(i)
@@ -178,14 +218,10 @@ def open_position(signal, trader, broker, account, busy, now):
     if account["open"] >= trader.max_open_trades:
         return _skip(signal, f"Already {account['open']} open trades (your maximum is {trader.max_open_trades}).",
                      env)
-    event = _blocking_news(signal, now)
-    if event:
-        return _skip(signal, f"News: {event['currency']} {event['title']} at {event['time']:%H:%M} UTC.", env)
+    news = news_block_reason(signal, now)
+    if news:
+        return _skip(signal, news, env)
     risk_dist = abs(signal.entry - signal.stop_loss)
-    source_price = latest_price(i)
-    if source_price is not None and abs(source_price - signal.entry) > float(trader.max_slippage_r) * risk_dist:
-        return _skip(signal, f"Price is {abs(source_price - signal.entry) / float(i.pip_size):.1f} pips away from "
-                             f"the signal's entry: too late to enter.", env)
     try:
         with transaction.atomic():
             bt = BrokerTrade.objects.create(signal=signal, instrument=i, direction=signal.direction, environment=env,
@@ -197,6 +233,7 @@ def open_position(signal, trader, broker, account, busy, now):
         m = broker.market(epic)
         if m["status"] != "TRADEABLE":
             raise _Skip(f"{i} is not tradable right now ({m['status'].lower()}).")
+        _check_price(signal, trader, broker, epic, m, risk_dist)
         buy = signal.direction == "buy"
         price = m["offer"] if buy else m["bid"]
         tp_dist = abs(signal.take_profit - signal.entry)

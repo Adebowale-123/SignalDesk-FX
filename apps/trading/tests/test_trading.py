@@ -8,6 +8,7 @@ from django.urls import reverse
 from apps.core.models import SiteSettings
 from apps.market.models import Instrument
 from apps.signals.models import Signal, StrategyProfile
+from apps.trading.tests.calendar import cover_all_dates
 from apps.trading import services
 from apps.trading.models import AutoTrader, BrokerTrade
 from apps.trading.oanda import BrokerError, OandaBroker
@@ -74,6 +75,7 @@ class FakeBroker:
 
 class TradingTestCase(TestCase):
     def setUp(self):
+        cover_all_dates()
         SiteSettings.objects.update_or_create(pk=1, defaults={"data_provider": "oanda", "oanda_api_token": "tok"})
         self.trader = AutoTrader.load()
         self.trader.account_id, self.trader.enabled = "101-004-1-001", True

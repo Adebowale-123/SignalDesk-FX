@@ -11,6 +11,7 @@ from django.urls import reverse
 
 from apps.market.models import Candle, Instrument
 from apps.signals.models import Signal, StrategyProfile
+from apps.trading.tests.calendar import cover_all_dates
 from apps.trading import bridge
 from apps.trading.models import AutoTrader, BrokerTrade
 
@@ -47,6 +48,7 @@ class BridgeProgramTests(TestCase):
 
 class BridgeTestCase(TestCase):
     def setUp(self):
+        cover_all_dates()
         self.trader = AutoTrader.load()
         self.trader.enabled = True
         self.trader.broker_type = AutoTrader.Broker.MT5

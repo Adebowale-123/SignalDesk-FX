@@ -22,7 +22,7 @@ from apps.market.models import TIMEFRAMES
 
 from .models import AutoTrader, BrokerTrade
 from .oanda import client_id
-from .services import FRESH_GRACE, _blocking_news, _notify, apply_account, fresh_signals
+from .services import FRESH_GRACE, _notify, news_block_reason, apply_account, fresh_signals
 
 log = logging.getLogger("apps.trading")
 
@@ -158,9 +158,9 @@ def _new_orders(trader, positions, now):
         if open_count >= trader.max_open_trades:
             _skip(signal, f"Already {open_count} open trades (your maximum is {trader.max_open_trades}).")
             continue
-        event = _blocking_news(signal, now)
-        if event:
-            _skip(signal, f"News: {event['currency']} {event['title']} at {event['time']:%H:%M} UTC.")
+        news = news_block_reason(signal, now)
+        if news:
+            _skip(signal, news)
             continue
         price = latest_price(i)
         risk_dist = abs(signal.entry - signal.stop_loss)

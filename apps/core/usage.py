@@ -67,7 +67,8 @@ def database_size():
         if connection.vendor == "sqlite":
             from pathlib import Path
 
-            return Path(connection.settings_dict["NAME"]).stat().st_size
+            path = Path(str(connection.settings_dict["NAME"]))
+            return path.stat().st_size if path.is_file() else None  # None for in-memory test databases
     except Exception:
         log.exception("Could not measure the database size")
     return None
